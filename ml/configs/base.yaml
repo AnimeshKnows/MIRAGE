@@ -1,0 +1,51 @@
+# Shared settings for every script in ml/scripts/. Paths are relative to the project root.
+# Override any value from the command line where a script offers a flag; otherwise edit here.
+
+seed: 0
+
+data:
+  dataset: data/processed/dataset.npz     # written by ml/scripts/prepare_dataset.py
+  feature_dim: 63                         # 21 landmarks x 3, normalized (wrist origin, palm length 1)
+  class_names: [point, pinch, fist, palm, idle]   # must match mirage.gesture.events.MODEL_CLASSES
+
+# ---- Model A: landmark MLP (the likely winner) ---------------------------------
+mlp:
+  hidden: [128, 64]          # last hidden layer is the embedding used for personalization
+  dropout: 0.2
+  epochs: 150
+  batch_size: 128
+  lr: 0.001
+  weight_decay: 0.0001
+  label_smoothing: 0.05
+  patience: 20               # early stop on val macro-F1 (val = unseen people)
+  class_weights: auto        # auto = inverse frequency from the train split, or null to disable
+  augment:                   # applied to training batches only, same spirit as personalize.augment
+    max_rot_deg: 8.0
+    noise: 0.01
+    prob: 0.8                # chance a sample is jittered at all
+  out_dir: models/base
+  name: mlp
+
+# ---- Model B: CNN on hand crops (baseline for the ablation table) --------------
+cnn:
+  backbone: mobilenet_v3_small
+  crop_size: 96
+  pretrained: true           # ImageNet weights, fine-tuned end to end
+  epochs: 30
+  batch_size: 64
+  lr: 0.0005
+  weight_decay: 0.0001
+  patience: 8
+  out_dir: models/base
+  name: cnn
+
+# ---- Export ---------------------------------------------------------------------
+export:
+  onnx_opset: 17
+  quantize: true             # also write a dynamic-int8 copy and report both sizes
+
+# ---- Evaluation -----------------------------------------------------------------
+eval:
+  results_dir: results
+  personalize_sample_counts: [5, 10, 15, 20]   # accuracy vs recorded samples per gesture
+  personalize_repeats: 20                      # random draws per count, to get a mean and spread

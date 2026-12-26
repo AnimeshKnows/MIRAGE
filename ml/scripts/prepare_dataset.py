@@ -3,9 +3,13 @@
 Reads   data/raw/<person>/<lighting>_<camera>/<gesture>_<timestamp>.npz   (see mirage.gesture.recorder)
 Writes  data/processed/dataset.npz  with X, y, person, lighting, camera, handedness, fps, split,
         class_names, meta. Training scripts can also do leave-one-person-out from the `person` array.
+With --crops it writes data/processed/dataset_crops.npz instead, which also holds `crops`
+(N, 96, 96, 3) uint8 for the CNN baseline. Only recordings that contain crops are included, so
+every row has both features and a crop and the MLP and CNN can be trained on identical rows.
 
 Run from the project root:
     python -m ml.scripts.prepare_dataset
+    python -m ml.scripts.prepare_dataset --crops
     python -m ml.scripts.prepare_dataset --test-people anna --val-people ben
     python -m ml.scripts.prepare_dataset --self-test
 """
@@ -24,19 +28,24 @@ import numpy as np
 
 from mirage.gesture.events import MODEL_CLASSES, Gesture, class_index
 from mirage.gesture.recorder import FEATURE_DIM, RECORDABLE, load_samples, save_samples
+from mirage.tracking.crop import CROP_SIZE
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RAW = ROOT / "data" / "raw"
 DEFAULT_OUT = ROOT / "data" / "processed" / "dataset.npz"
+DEFAULT_OUT_CROPS = ROOT / "data" / "processed" / "dataset_crops.npz"
 CLASS_NAMES = [g.value for g in MODEL_CLASSES]
 SPLITS = ("train", "val", "test")
 
 
 # ---- collect ------------------------------------------------------------------
-def collect(raw: Path) -> Tuple[Dict[str, np.ndarray], List[str]]:
-    """Load every valid recording under raw. Bad files are skipped with a warning."""
+def collect(raw: Path, with_crops: bool = False) -> Tuple[Dict[str, np.ndarray], List[str]]:
+    """Load every valid recording under raw. Bad files are skipped with a warning.
+
+    with_crops=True keeps only recordings that contain hand crops (older ones are skipped).
+    """
     warns: List[str] = []
-    xs, ys, people, lights, cams, hands, fps = [], [], [], [], [], [], []
+    xs, ys, people, lights, cams, hands, fps, crops_l = [], [], [], [], [], [], [], []
     files = sorted(p for p in Path(raw).rglob("*.npz") if not p.name.endswith(".tmp.npz"))
     for p in files:
         try:
@@ -51,12 +60,21 @@ def collect(raw: Path) -> Tuple[Dict[str, np.ndarray], List[str]]:
                 raise ValueError("X has NaN or inf")
             if len(rec["handedness"]) != len(X):
                 raise ValueError("handedness length does not match X")
+            crops = None
+            if with_crops:
+                crops = rec.get("crops")
+                if crops is None:
+                    raise ValueError("no hand crops (recorded before crop support)")
+                if crops.dtype != np.uint8 or crops.shape != (len(X), CROP_SIZE, CROP_SIZE, 3):
+                    raise ValueError(f"bad crops {crops.dtype} {crops.shape}")
             person, lighting, camera = str(meta["person"]), str(meta["lighting"]), str(meta["camera"])
         except Exception as e:  # one bad file must not kill the whole build
             warns.append(f"skipped {p}: {e}")
             continue
         n = len(X)
         xs.append(X)
+        if with_crops:
+            crops_l.append(crops)
         ys.append(np.full(n, class_index(Gesture(gesture)), dtype=np.int64))
         people += [person] * n
         lights += [lighting] * n
@@ -66,7 +84,7 @@ def collect(raw: Path) -> Tuple[Dict[str, np.ndarray], List[str]]:
 
     if not xs:
         return {}, warns
-    return {
+    out = {
         "X": np.concatenate(xs).astype(np.float32),
         "y": np.concatenate(ys),
         "person": np.array(people, dtype="U32"),
@@ -74,7 +92,10 @@ def collect(raw: Path) -> Tuple[Dict[str, np.ndarray], List[str]]:
         "camera": np.array(cams, dtype="U32"),
         "handedness": np.array(hands, dtype="U5"),
         "fps": np.array(fps, dtype=np.float32),
-    }, warns
+    }
+    if with_crops:
+        out["crops"] = np.concatenate(crops_l)
+    return out, warns
 
 
 # ---- split --------------------------------------------------------------------
@@ -160,8 +181,9 @@ def build(
     val_people: Optional[Sequence[str]] = None,
     seed: int = 0,
     quiet: bool = False,
+    with_crops: bool = False,
 ) -> Dict[str, Any]:
-    data, warns = collect(raw)
+    data, warns = collect(raw, with_crops)
     if not data:
         raise RuntimeError(f"no valid recordings found under {raw}" + (f" ({len(warns)} skipped)" if warns else ""))
     split_of, w = assign_splits(sorted({str(p) for p in data["person"]}), test_people, val_people, seed)
@@ -177,6 +199,7 @@ def build(
         "class_names": CLASS_NAMES, "seed": seed, "n_samples": int(len(data["y"])),
         "splits": {s: sorted(p for p, v in split_of.items() if v == s) for s in SPLITS},
         "feature_dim": FEATURE_DIM,
+        "has_crops": bool(with_crops), "crop_size": CROP_SIZE if with_crops else None,
     }
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -206,13 +229,15 @@ def _synthetic_checks() -> bool:
 
     rng = np.random.default_rng(1)
 
-    def fake_raw(root: Path, people: Sequence[str], lights=("bright", "dim"), n=8) -> None:
+    def fake_raw(root: Path, people: Sequence[str], lights=("bright", "dim"), n=8, crops=False) -> None:
         for person in people:
             for light in lights:
                 for g in RECORDABLE:
-                    center = np.full(FEATURE_DIM, float(RECORDABLE.index(g)), dtype=np.float32)
+                    k = RECORDABLE.index(g)
+                    center = np.full(FEATURE_DIM, float(k), dtype=np.float32)
                     X = center + rng.normal(0, 0.1, size=(n, FEATURE_DIM)).astype(np.float32)
-                    save_samples(root, person, light, "front", g, X, ["Right"] * n, fps=10.0)
+                    c = np.full((n, CROP_SIZE, CROP_SIZE, 3), 10 * k, dtype=np.uint8) if crops else None
+                    save_samples(root, person, light, "front", g, X, ["Right"] * n, fps=10.0, crops=c)
 
     people = ["anna", "ben", "cara", "dev", "eli"]
     with tempfile.TemporaryDirectory() as d:
@@ -251,6 +276,41 @@ def _synthetic_checks() -> bool:
               and r3["meta"]["n_samples"] == n_expected)
         check("no temp files left", not list(Path(d).rglob("*.tmp.npz")))
 
+    with tempfile.TemporaryDirectory() as d:          # crops
+        raw = Path(d) / "raw"
+        fake_raw(raw, ["anna", "ben", "cara", "dev", "eli"], crops=True)
+        n_expected = 5 * 2 * len(RECORDABLE) * 8
+        out = Path(d) / "dc.npz"
+        res = build(raw, out, quiet=True, with_crops=True)
+        ds = load_dataset(out)
+        check("crops: shape matches rows", ds["crops"].shape == (n_expected, CROP_SIZE, CROP_SIZE, 3)
+              and ds["crops"].dtype == np.uint8 and len(ds["X"]) == n_expected)
+        check("crops: aligned with labels and features", all(
+            abs(float(ds["crops"][ds["y"] == i].mean()) - 10 * RECORDABLE.index(CLASS_NAMES[i])) < 0.5
+            and abs(float(ds["X"][ds["y"] == i].mean()) - RECORDABLE.index(CLASS_NAMES[i])) < 0.05
+            for i in range(len(CLASS_NAMES))))
+        check("crops: meta records them", res["meta"]["has_crops"] is True and res["meta"]["crop_size"] == CROP_SIZE)
+        build(raw, Path(d) / "plain.npz", quiet=True)
+        check("without --crops the dataset has no crops", "crops" not in load_dataset(Path(d) / "plain.npz"))
+
+        fake_raw(raw, ["old"], n=8)                     # recorded without crops
+        r = build(raw, Path(d) / "mix.npz", quiet=True, with_crops=True)
+        ds2 = load_dataset(Path(d) / "mix.npz")
+        check("crops: old recordings skipped with warning, rows stay aligned",
+              "old" not in set(ds2["person"]) and any("no hand crops" in w for w in r["warnings"])
+              and len(ds2["crops"]) == len(ds2["X"]) == n_expected)
+        check("without --crops old and new recordings both load",
+              "old" in set(load_dataset(build(raw, Path(d) / "all.npz", quiet=True)["path"])["person"]))
+
+    with tempfile.TemporaryDirectory() as d:
+        raw = Path(d) / "raw"
+        fake_raw(raw, ["old"])
+        try:
+            build(raw, Path(d) / "o.npz", quiet=True, with_crops=True)
+            check("--crops with only old recordings raises", False)
+        except RuntimeError:
+            check("--crops with only old recordings raises", True)
+
     with tempfile.TemporaryDirectory() as d:
         raw = Path(d) / "raw"
         fake_raw(raw, ["solo"], lights=("dim",))
@@ -270,7 +330,10 @@ def _synthetic_checks() -> bool:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Build dataset.npz from raw recordings, split by person.")
     ap.add_argument("--raw", type=Path, default=DEFAULT_RAW)
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    ap.add_argument("--out", type=Path, default=None,
+                    help=f"default: {DEFAULT_OUT} (or {DEFAULT_OUT_CROPS} with --crops)")
+    ap.add_argument("--crops", action="store_true",
+                    help="include hand crops for the CNN baseline (only recordings that have them)")
     ap.add_argument("--test-people", nargs="*", default=None, help="people held out for the final test")
     ap.add_argument("--val-people", nargs="*", default=None, help="people used for validation")
     ap.add_argument("--seed", type=int, default=0)
@@ -281,7 +344,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("Synthetic checks:")
         return 0 if _synthetic_checks() else 1
     try:
-        res = build(args.raw, args.out, args.test_people, args.val_people, args.seed)
+        out = args.out or (DEFAULT_OUT_CROPS if args.crops else DEFAULT_OUT)
+        res = build(args.raw, out, args.test_people, args.val_people, args.seed, with_crops=args.crops)
     except (RuntimeError, ValueError) as e:
         print(f"ERROR: {e}")
         return 1

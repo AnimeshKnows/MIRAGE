@@ -6,6 +6,7 @@ per-user personalization. Each recording is one .npz file:
     data/raw/<person>/<lighting>_<camera>/<gesture>_<YYYYmmdd-HHMMSS>.npz
         X          (N, 63) float32   normalized features (same pipeline as runtime, smoothed)
         handedness (N,)    str       "Left" / "Right" per sample
+        crops      (N,96,96,3) uint8     RGB hand crops for the CNN baseline (optional)
         meta       str (JSON)        person, lighting, camera, gesture, fps, timing
 
 The folder is the person, so train/test splits are made per person, never per frame.
@@ -28,6 +29,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
+from ..tracking.crop import CROP_SIZE, hand_crop
 from .events import MODEL_CLASSES
 
 FEATURE_DIM = 63
@@ -47,15 +49,17 @@ PROMPTS = {
 class SampleCollector:
     """Pure collection logic (no camera): accepts valid, time-spaced feature vectors."""
 
-    def __init__(self, target: int = 20, min_interval_s: float = 0.2) -> None:
+    def __init__(self, target: int = 20, min_interval_s: float = 0.2, with_crops: bool = False) -> None:
         if target < 1:
             raise ValueError("target must be >= 1")
         if min_interval_s < 0 or not math.isfinite(min_interval_s):
             raise ValueError("min_interval_s must be finite and >= 0")
         self.target = target
         self.min_interval_s = min_interval_s
-        self.rejected = 0  # invalid features, not spacing skips
+        self.with_crops = with_crops   # if True every accepted sample must come with a hand crop
+        self.rejected = 0  # invalid features or crops, not spacing skips
         self._x: List[np.ndarray] = []
+        self._crop: List[np.ndarray] = []
         self._hand: List[str] = []
         self._last_t = -math.inf
 
@@ -67,7 +71,13 @@ class SampleCollector:
     def done(self) -> bool:
         return self.count >= self.target
 
-    def offer(self, t: float, features: Optional[np.ndarray], handedness: str = "Right") -> bool:
+    def offer(
+        self,
+        t: float,
+        features: Optional[np.ndarray],
+        handedness: str = "Right",
+        crop: Optional[np.ndarray] = None,
+    ) -> bool:
         """Offer one frame. Returns True if it was stored as a sample."""
         if self.done:
             return False
@@ -78,12 +88,18 @@ class SampleCollector:
         if f.shape != (FEATURE_DIM,) or not np.all(np.isfinite(f)):
             self.rejected += 1
             return False
+        if self.with_crops:
+            if crop is None or crop.shape != (CROP_SIZE, CROP_SIZE, 3) or crop.dtype != np.uint8:
+                self.rejected += 1
+                return False
         if t < self._last_t:          # clock went backwards: do not stall forever
             self._last_t = -math.inf
         if t - self._last_t < self.min_interval_s - 1e-9:   # tolerance for float timestamps
             return False
         self._x.append(f.copy())
         self._hand.append(handedness)
+        if self.with_crops:
+            self._crop.append(np.array(crop, dtype=np.uint8, copy=True))
         self._last_t = t
         return True
 
@@ -94,6 +110,14 @@ class SampleCollector:
 
     def handedness(self) -> List[str]:
         return list(self._hand)
+
+    def crops(self) -> Optional[np.ndarray]:
+        """(N, 96, 96, 3) uint8, or None when the collector was created without crops."""
+        if not self.with_crops:
+            return None
+        if not self._crop:
+            return np.zeros((0, CROP_SIZE, CROP_SIZE, 3), dtype=np.uint8)
+        return np.stack(self._crop)
 
 
 def _check_name(label: str, value: str) -> str:
@@ -112,6 +136,7 @@ def save_samples(
     handedness: Sequence[str],
     fps: float = 0.0,
     extra: Optional[Dict[str, Any]] = None,
+    crops: Optional[np.ndarray] = None,
 ) -> Path:
     """Write one recording and return its path. Never overwrites an existing file."""
     _check_name("person", person)
@@ -126,6 +151,11 @@ def save_samples(
         raise ValueError("X contains NaN or inf")
     if len(handedness) != X.shape[0]:
         raise ValueError("handedness length must match X")
+    if crops is not None:
+        crops = np.asarray(crops)
+        if crops.dtype != np.uint8 or crops.shape != (X.shape[0], CROP_SIZE, CROP_SIZE, 3):
+            raise ValueError(f"crops must be uint8 {(X.shape[0], CROP_SIZE, CROP_SIZE, 3)}, "
+                             f"got {crops.dtype} {crops.shape}")
 
     out_dir = Path(root) / person / f"{lighting}_{camera}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -142,23 +172,31 @@ def save_samples(
         "recorded_at": datetime.now().isoformat(timespec="seconds"),
         "feature_dim": FEATURE_DIM, "class_order": list(RECORDABLE),
     }
+    if crops is not None:
+        meta["has_crops"] = True
+        meta["crop_size"] = CROP_SIZE
     if extra:
         meta.update(extra)
 
     tmp = path.with_name(path.stem + ".tmp.npz")
+    arrays: Dict[str, Any] = {}
+    if crops is not None:
+        arrays["crops"] = crops
     np.savez_compressed(tmp, X=X, handedness=np.array(list(handedness), dtype="U5"),
-                        meta=np.array(json.dumps(meta)))
+                        meta=np.array(json.dumps(meta)), **arrays)
     tmp.replace(path)
     return path
 
 
 def load_samples(path: Path) -> Dict[str, Any]:
-    """Load one recording: {"X": (N,63) float32, "handedness": [str], "meta": dict}."""
+    """Load one recording: {"X": (N,63) float32, "handedness": [str], "meta": dict,
+    "crops": (N,96,96,3) uint8 or None for recordings made without crops}."""
     with np.load(Path(path), allow_pickle=False) as z:
         return {
             "X": z["X"].astype(np.float32),
             "handedness": [str(h) for h in z["handedness"]],
             "meta": json.loads(str(z["meta"])),
+            "crops": z["crops"] if "crops" in z.files else None,
         }
 
 
@@ -166,6 +204,7 @@ def load_samples(path: Path) -> Dict[str, Any]:
 def _record_live(
     person: str, lighting: str, camera_pos: str, gestures: Sequence[str], samples: int,
     min_interval: float, countdown_s: float, timeout_s: float, min_score: float, root: Path,
+    with_crops: bool = True,
 ) -> List[Path]:
     from ..tracking.camera import Camera
     from ..tracking.hand_tracker import HandTracker
@@ -195,7 +234,7 @@ def _record_live(
                     print(f"  starting in {left}...")
                     shown = left
 
-            collector = SampleCollector(samples, min_interval)
+            collector = SampleCollector(samples, min_interval, with_crops)
             t0 = time.monotonic()
             frames = no_hand = 0
             last_printed = 0
@@ -210,7 +249,8 @@ def _record_live(
                     no_hand += 1
                     continue
                 h = max(good, key=lambda x: x.score)
-                collector.offer(frame.timestamp_ms / 1000.0, hand_features(h), h.handedness)
+                crop = hand_crop(frame.image, h.landmarks, h.handedness) if with_crops else None
+                collector.offer(frame.timestamp_ms / 1000.0, hand_features(h), h.handedness, crop)
                 if collector.count - last_printed >= 5 or collector.done:
                     last_printed = collector.count
                     print(f"  {collector.count}/{samples}")
@@ -223,6 +263,7 @@ def _record_live(
             path = save_samples(
                 root, person, lighting, camera_pos, g, collector.array(), collector.handedness(),
                 fps=frames / elapsed, extra={"rejected": collector.rejected, "frames": frames},
+                crops=collector.crops(),
             )
             saved.append(path)
             print(f"  Saved {path}  ({frames / elapsed:.1f} FPS)")
@@ -306,6 +347,39 @@ def _synthetic_checks() -> bool:
             check("rejects NaN X", False)
         except ValueError:
             check("rejects NaN X", True)
+
+    # ---- crops ----
+    def crop(v: int = 0) -> np.ndarray:
+        return np.full((CROP_SIZE, CROP_SIZE, 3), v, dtype=np.uint8)
+
+    c = SampleCollector(target=3, min_interval_s=0.0, with_crops=True)
+    c.offer(0.0, feat())                                           # no crop -> rejected
+    c.offer(0.1, feat(), crop=np.zeros((10, 10, 3), np.uint8))     # wrong shape -> rejected
+    c.offer(0.2, feat(), crop=crop().astype(np.float32))           # wrong dtype -> rejected
+    ok = [c.offer(0.3 + i, feat(), "Right", crop(i)) for i in range(3)]
+    cr = c.crops()
+    check("with_crops: requires a valid crop, stays aligned", c.rejected == 3 and all(ok) and c.done
+          and cr.shape == (3, CROP_SIZE, CROP_SIZE, 3) and [int(x[0, 0, 0]) for x in cr] == [0, 1, 2]
+          and c.array().shape == (3, FEATURE_DIM))
+    check("without crops: crops() is None", SampleCollector(target=1).crops() is None)
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        X = np.stack([feat() for _ in range(4)])
+        crops = np.stack([crop(i * 10) for i in range(4)])
+        p = save_samples(root, "anna", "dim", "front", "fist", X, ["Right"] * 4, crops=crops)
+        rec = load_samples(p)
+        check("save/load round trip with crops", rec["crops"] is not None and np.array_equal(rec["crops"], crops)
+              and rec["meta"].get("has_crops") is True)
+        p2 = save_samples(root, "anna", "dim", "front", "palm", X, ["Right"] * 4)
+        check("old-style recording loads with crops=None", load_samples(p2)["crops"] is None)
+        for label, bad in {"wrong count": crops[:3], "wrong dtype": crops.astype(np.float32),
+                           "wrong size": np.zeros((4, 10, 10, 3), np.uint8)}.items():
+            try:
+                save_samples(root, "anna", "dim", "front", "point", X, ["Right"] * 4, crops=bad)
+                check(f"rejects crops with {label}", False)
+            except ValueError:
+                check(f"rejects crops with {label}", True)
     return all(results)
 
 
@@ -321,6 +395,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--timeout", type=float, default=30.0, help="seconds allowed per gesture")
     ap.add_argument("--min-score", type=float, default=0.8, help="min handedness confidence to accept")
     ap.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    ap.add_argument("--no-crops", action="store_true",
+                    help="do not save hand crops (needed only for the CNN baseline)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
 
@@ -340,7 +416,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         saved = _record_live(args.person, args.lighting, args.camera, args.gestures, args.samples,
-                             args.min_interval, args.countdown, args.timeout, args.min_score, args.root)
+                             args.min_interval, args.countdown, args.timeout, args.min_score, args.root,
+                             not args.no_crops)
     except KeyboardInterrupt:
         print("\nStopped by user. Finished recordings are kept, the current gesture is discarded.")
         return 130
