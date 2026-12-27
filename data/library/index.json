@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "prim-cube",
+      "name": "Cube",
+      "tags": [
+        "shape",
+        "basic",
+        "primitive",
+        "geometry"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "box",
+      "description": "A unit cube primitive. Useful as a basic block, placeholder, or building block."
+    },
+    {
+      "id": "prim-sphere",
+      "name": "Sphere",
+      "tags": [
+        "shape",
+        "basic",
+        "primitive",
+        "round",
+        "geometry"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "sphere",
+      "description": "A UV sphere primitive. Useful for balls, knobs, and rounded placeholders."
+    },
+    {
+      "id": "prim-cylinder",
+      "name": "Cylinder",
+      "tags": [
+        "shape",
+        "basic",
+        "primitive",
+        "round",
+        "geometry"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "cylinder",
+      "description": "A cylinder primitive. Useful for columns, cans, and simple mechanical parts."
+    },
+    {
+      "id": "prim-cone",
+      "name": "Cone",
+      "tags": [
+        "shape",
+        "basic",
+        "primitive",
+        "geometry"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "cone",
+      "description": "A cone primitive. Useful for markers, hats, and simple decorative shapes."
+    },
+    {
+      "id": "prim-torus",
+      "name": "Torus",
+      "tags": [
+        "shape",
+        "basic",
+        "primitive",
+        "round",
+        "decor",
+        "geometry"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "torus",
+      "description": "A torus (ring) primitive. Useful for rings, hoops, and decorative accents."
+    },
+    {
+      "id": "prim-icosphere",
+      "name": "Icosphere",
+      "tags": [
+        "shape",
+        "basic",
+        "primitive",
+        "round",
+        "geometry"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "icosphere",
+      "description": "An icosphere primitive with evenly distributed triangles. Useful for smooth round objects."
+    },
+    {
+      "id": "prim-capsule",
+      "name": "Capsule",
+      "tags": [
+        "shape",
+        "basic",
+        "primitive",
+        "round",
+        "geometry"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "capsule",
+      "description": "A capsule primitive. Useful for pills, handles, and character proxy shapes."
+    },
+    {
+      "id": "furniture-table-block",
+      "name": "Table Block",
+      "tags": [
+        "furniture",
+        "table",
+        "block",
+        "basic",
+        "placeholder"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "box",
+      "description": "A simple box-shaped table placeholder. Replace with a CC0 table model file by setting path."
+    },
+    {
+      "id": "furniture-chair-seat",
+      "name": "Chair Seat Block",
+      "tags": [
+        "furniture",
+        "chair",
+        "seat",
+        "block",
+        "basic",
+        "placeholder"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "box",
+      "description": "A simple box-shaped chair/seat placeholder. Replace with a CC0 chair model file by setting path."
+    },
+    {
+      "id": "decor-vase",
+      "name": "Vase Placeholder",
+      "tags": [
+        "decor",
+        "vase",
+        "container",
+        "round",
+        "placeholder"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "cylinder",
+      "description": "A simple cylinder vase placeholder. Replace with a CC0 vase model file by setting path."
+    },
+    {
+      "id": "tool-handle",
+      "name": "Tool Handle",
+      "tags": [
+        "tool",
+        "handle",
+        "basic",
+        "round",
+        "placeholder"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "capsule",
+      "description": "A capsule-shaped tool handle placeholder. Replace with a CC0 tool model file by setting path."
+    },
+    {
+      "id": "decor-ring",
+      "name": "Decor Ring",
+      "tags": [
+        "decor",
+        "ring",
+        "round",
+        "basic"
+      ],
+      "license": "CC0",
+      "source": "procedural (MIRAGE)",
+      "path": null,
+      "generator": "torus",
+      "description": "A torus ring decorative primitive. Useful as a simple accent or hoop object."
+    }
+  ]
+}
