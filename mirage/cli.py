@@ -4,6 +4,7 @@ Commands:
   repl             interactive console editor
   demo             run a scripted headless end-to-end demo (no camera)
   live             camera + hand tracking + gestures + holographic preview window
+  camera           camera interface: live feed, hand/gesture readout, training capture
   record           record labeled gesture samples (delegates to gesture.recorder)
   config           print the effective runtime configuration
   selftest         run all built-in synthetic self-tests and report pass/fail
@@ -49,6 +50,7 @@ SELF_TEST_MODULES = (
     "mirage.console.repl",
     "mirage.render",
     "mirage.live",
+    "mirage.camera_app",
 )
 
 
@@ -99,7 +101,13 @@ def _cmd_live(args: argparse.Namespace) -> int:
         seconds=float(args.seconds),
         frames=int(args.frames),
         device=args.device,
+        source=args.source,
     )
+
+
+def _cmd_camera(args: argparse.Namespace) -> int:
+    from mirage.camera_app import run_args
+    return run_args(args)
 
 
 def _cmd_record(args: argparse.Namespace) -> int:
@@ -155,7 +163,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seconds", type=float, default=0.0, help="stop after N seconds (0 = until q/ESC)")
     p.add_argument("--frames", type=int, default=0, help="stop after N frames (0 = no frame limit)")
     p.add_argument("--device", type=int, default=None, help="camera device index")
+    p.add_argument("--source", default=None,
+                   help="camera index, video file, or phone stream URL "
+                        "(e.g. http://192.168.1.23:8080/video)")
     p.set_defaults(func=_cmd_live)
+
+    p = sub.add_parser("camera",
+                       help="camera interface with live hand/gesture readout and training capture")
+    from mirage.camera_app import add_cli_arguments
+    add_cli_arguments(p)
+    p.set_defaults(func=_cmd_camera)
 
     p = sub.add_parser("record", help="record labeled gesture samples from the webcam")
     p.add_argument("rest", nargs=argparse.REMAINDER)

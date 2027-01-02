@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import sys
 import time
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -403,7 +403,8 @@ def run_live(
     config: Optional[RuntimeConfig] = None,
     preview: bool = True,
     seconds: float = 0.0,
-    device: Optional[int] = None,
+    device: Optional[Union[int, str]] = None,
+    source: Optional[Union[int, str]] = None,
     model: Optional[Any] = None,
     frames: int = 0,
     session: Optional[LiveSession] = None,
@@ -414,12 +415,12 @@ def run_live(
     or Ctrl+C). Returns 0 on a clean exit, 1 if the camera cannot be opened.
     """
     return _run_live_impl(config=config, preview=preview, seconds=seconds, device=device,
-                          model=model, frames=frames, session=session)
+                          source=source, model=model, frames=frames, session=session)
 
 
 def _run_live_impl(*, config: Optional[RuntimeConfig], preview: bool, seconds: float,
-                   device: Optional[int], model: Optional[Any], frames: int,
-                   session: Optional[LiveSession]) -> int:
+                   device: Optional[Union[int, str]], source: Optional[Union[int, str]],
+                   model: Optional[Any], frames: int, session: Optional[LiveSession]) -> int:
     from mirage.console.key_input import read_key
     from mirage.render import PreviewWindow
     from mirage.tracking.camera import Camera, CameraError
@@ -428,8 +429,11 @@ def _run_live_impl(*, config: Optional[RuntimeConfig], preview: bool, seconds: f
     cfg = config or RuntimeConfig()
     sess = session or LiveSession(config=cfg, model=model)
     window: Optional[PreviewWindow] = PreviewWindow(renderer=sess.renderer) if preview else None
+    chosen_source: Union[int, str] = source if source is not None else (
+        cfg.camera.device if device is None else device
+    )
     cam = Camera(
-        device=cfg.camera.device if device is None else int(device),
+        device=chosen_source,
         width=cfg.camera.width,
         height=cfg.camera.height,
         fps=cfg.camera.fps,

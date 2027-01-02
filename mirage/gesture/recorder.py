@@ -25,7 +25,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 import numpy as np
 
@@ -204,7 +204,7 @@ def load_samples(path: Path) -> Dict[str, Any]:
 def _record_live(
     person: str, lighting: str, camera_pos: str, gestures: Sequence[str], samples: int,
     min_interval: float, countdown_s: float, timeout_s: float, min_score: float, root: Path,
-    with_crops: bool = True,
+    with_crops: bool = True, source: Optional[Union[int, str]] = None,
 ) -> List[Path]:
     from ..tracking.camera import Camera
     from ..tracking.hand_tracker import HandTracker
@@ -212,7 +212,7 @@ def _record_live(
     from ..tracking.one_euro import HandSmoother
 
     saved: List[Path] = []
-    with Camera() as cam, HandTracker() as tracker:
+    with Camera(device=source if source is not None else 0) as cam, HandTracker() as tracker:
         smoother = HandSmoother()
 
         def step():
@@ -395,6 +395,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--timeout", type=float, default=30.0, help="seconds allowed per gesture")
     ap.add_argument("--min-score", type=float, default=0.8, help="min handedness confidence to accept")
     ap.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    ap.add_argument("--source", default=None,
+                    help="camera index (0, 1), video file, or phone stream URL "
+                         "(e.g. http://192.168.1.23:8080/video)")
     ap.add_argument("--no-crops", action="store_true",
                     help="do not save hand crops (needed only for the CNN baseline)")
     ap.add_argument("--self-test", action="store_true")
@@ -417,7 +420,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         saved = _record_live(args.person, args.lighting, args.camera, args.gestures, args.samples,
                              args.min_interval, args.countdown, args.timeout, args.min_score, args.root,
-                             not args.no_crops)
+                             not args.no_crops, args.source)
     except KeyboardInterrupt:
         print("\nStopped by user. Finished recordings are kept, the current gesture is discarded.")
         return 130

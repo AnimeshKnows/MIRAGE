@@ -50,6 +50,61 @@ Live gesture controls (`python -m mirage live`):
 
 `q` or `ESC` closes the preview window; `--no-preview` runs headless.
 
+### Camera interface and phone camera over Wi-Fi
+
+`python -m mirage camera` opens a camera interface window that shows exactly what
+the pipeline sees:
+
+- live camera feed (mirrored selfie view) + MediaPipe hand skeleton
+- handedness score and debounced active gesture for left/right hands
+- all five model probabilities (`point, pinch, fist, palm, idle`)
+- FPS, resolution, frame counter and per-frame processing time
+- recording progress, last saved file and a 96x96 preview of the exact RGB hand
+  crop used for CNN training
+
+Sources (`--source`; the same flag works for `mirage live` and `mirage record`):
+
+| Source | `--source` value |
+| --- | --- |
+| Laptop / USB webcam | `0`, `1`, ... |
+| Windows Phone Link camera | device index shown for the phone (try `1` or `2`) |
+| Android "IP Webcam" app on same Wi-Fi | `http://<phone-ip>:8080/video` |
+| Other phone camera apps (MJPEG/RTSP) | URL printed by the app |
+| Recorded video file | `path\to\clip.mp4` |
+
+For a phone stream, start the camera/server app on the phone, make sure the
+phone and PC are on the same Wi-Fi (a phone hotspot also works), and allow the
+app through the PC firewall if Windows prompts. If the stream does not open,
+check the phone's displayed IP/port and that the router does not block
+client-to-client traffic.
+
+```powershell
+# Raw camera view only (no tracking): fastest way to verify the source works
+.venv\Scripts\python.exe -m mirage camera --source 1 --no-tracking
+
+# Phone camera over Wi-Fi, full tracking + overlay
+.venv\Scripts\python.exe -m mirage camera --source http://192.168.1.23:8080/video
+
+# Use the phone camera for training capture
+.venv\Scripts\python.exe -m mirage camera --source http://192.168.1.23:8080/video ^
+    --person <name> --lighting bright --camera front --samples 100
+```
+
+Keys inside the window:
+
+- `1`-`5` select the recording class (`point, pinch, fist, palm, idle`)
+- `SPACE` start capture / stop and save
+- `X` discard the capture in progress
+- `K` toggle hand skeleton
+- `Q` / `ESC` quit
+
+Captures auto-save at `--samples` (or when stopped with `SPACE`) into
+`data/raw/<person>/<lighting>_<camera>/<gesture>_<stamp>.npz` in the same
+format as `mirage record`, including hand crops unless `--no-crops`. Recording
+requires `--person` and `--lighting`. `--headless --max-frames N --snapshot
+out.png` runs a short no-window smoke test and writes the composed interface
+image.
+
 ## Quick start
 
 ```powershell
@@ -58,6 +113,7 @@ scripts\setup.ps1
 .venv\Scripts\python.exe -m mirage demo          # scripted headless editor demo
 .venv\Scripts\python.exe -m mirage repl          # interactive console editor
 .venv\Scripts\python.exe -m mirage live          # webcam + gestures + preview window
+.venv\Scripts\python.exe -m mirage camera        # camera interface (webcam or Wi-Fi phone)
 .venv\Scripts\python.exe -m mirage record --person <name> --lighting <light>
 .venv\Scripts\python.exe -m pytest -q tests      # test suite
 ```

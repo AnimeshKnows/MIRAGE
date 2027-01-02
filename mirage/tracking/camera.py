@@ -1,4 +1,8 @@
-"""Webcam capture for MIRAGE (console only, no preview window).
+"""Camera capture for MIRAGE: local webcams, video files, or Wi-Fi phone streams.
+
+`device` may be an integer webcam index (0, 1, ...), a path to a video file, or
+a network stream URL such as a phone's MJPEG feed (`http://<phone-ip>:8080/video`).
+Numeric strings like "1" are treated as webcam indices.
 
 Self-test:  python -m mirage.tracking.camera
 """
@@ -8,10 +12,30 @@ import sys
 import time
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Optional, Type
+from typing import Optional, Type, Union
 
 import cv2
 import numpy as np
+
+Source = Union[int, str]
+
+
+def parse_source(value: Source) -> Source:
+    """Normalize a camera source: digit strings become device indices, else keep the string."""
+    if isinstance(value, bool):
+        raise ValueError(f"invalid camera source {value!r}")
+    if isinstance(value, int):
+        if value < 0:
+            raise ValueError(f"camera index must be >= 0, got {value}")
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError("camera source must not be empty")
+        if text.isdigit():
+            return int(text)
+        return text
+    raise ValueError(f"camera source must be an int or string, got {type(value).__name__}")
 
 
 @dataclass(frozen=True)
@@ -28,13 +52,13 @@ class CameraError(RuntimeError):
 class Camera:
     def __init__(
         self,
-        device: int = 0,
+        device: Source = 0,
         width: int = 640,
         height: int = 480,
         fps: int = 30,
         mirror: bool = True,
     ) -> None:
-        self.device = device
+        self.device = parse_source(device)
         self.width = width
         self.height = height
         self.fps = fps
@@ -48,14 +72,29 @@ class Camera:
         if self._cap is not None:
             return self
 
-        if sys.platform == "win32":
-            backends = [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY]
+        source = self.device
+        candidates: list[tuple[Source, int]] = []
+        if isinstance(source, int):
+            if sys.platform == "win32":
+                backends = [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY]
+            else:
+                backends = [cv2.CAP_ANY]
+            candidates = [(source, b) for b in backends]
+        elif "://" in source:
+            candidates = [(source, cv2.CAP_FFMPEG), (source, cv2.CAP_ANY)]
         else:
-            backends = [cv2.CAP_ANY]
+            candidates = [(source, cv2.CAP_ANY)]
 
         last_reason = "device could not be opened"
-        for backend in backends:
-            cap = cv2.VideoCapture(self.device, backend)
+        seen_backends: set[int] = set()
+        for src, backend in candidates:
+            if backend in seen_backends:
+                continue
+            seen_backends.add(backend)
+            try:
+                cap = cv2.VideoCapture(src, backend)
+            except cv2.error:
+                continue
             if not cap.isOpened():
                 cap.release()
                 continue
@@ -75,9 +114,15 @@ class Camera:
             last_reason = "device opened but returned no frames"
             cap.release()
 
+        if isinstance(source, int):
+            raise CameraError(
+                f"Cannot use camera {source}: {last_reason}. "
+                "Close other apps using the webcam, or try device=1."
+            )
         raise CameraError(
-            f"Cannot use camera {self.device}: {last_reason}. "
-            "Close other apps using the webcam, or try device=1."
+            f"Cannot open camera source {source!r}: {last_reason}. "
+            "For a phone on the same Wi-Fi, pass its stream URL, for example "
+            "http://<phone-ip>:8080/video (IP Webcam) or the address shown in your camera app."
         )
 
     def release(self) -> None:
